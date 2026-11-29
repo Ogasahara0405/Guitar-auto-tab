@@ -36,7 +36,9 @@ set "GAT_PYTHON=%~dp0.venv\Scripts\python.exe"
 set "PORT=8000"
 rem Open the browser once the server has booted (short delay).
 start "" /b cmd /c "ping -n 4 127.0.0.1 >nul & start http://127.0.0.1:8000"
-node web\.output\server\index.mjs
+rem serve.mjs supervises the server and auto-restarts it if it dies
+rem (protection against unexpected process termination / "API errors").
+node web\serve.mjs
 pause
 exit /b 0
 

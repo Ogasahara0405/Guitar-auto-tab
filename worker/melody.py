@@ -6,6 +6,9 @@
 鳴っていない音（ミュート等）は倍音サリエンスが立たないため出力されない
 （＝音での確認を優先し、映像だけでは見えないミュートを誤採譜しない）。
 """
+import os
+import sys
+
 import numpy as np
 import librosa
 
@@ -17,13 +20,15 @@ _MASK_HARMONICS = 10    # 主音判定後にマスクする倍音数
 _PEAK_BINS = 2          # 倍音ピーク探索幅（±ビン）
 _MASK_BINS = 5          # マスク幅（±ビン。ビブラート・ベンドで倍音が広がる分の余裕）
 _CAND_MIDI0, _CAND_MIDI1, _CAND_STEP = 38.0, 88.0, 0.25
-_SEC_MIN_RATIO = 0.30   # 副次音サリエンス / 主音サリエンス の下限
+_SEC_MIN_RATIO = 0.22   # 副次音サリエンス / 主音サリエンス の下限（和音の弱い構成音も拾う）
 _SEC_NEAR_RATIO = 0.50  # 主音に近い副次音の下限（ビブラートの広がり対策）
 _SEC_NEAR_ST = 2.5      # 「主音に近い」とみなす音程（半音）。3度（3半音）の同時発音は通常扱い
 _SEC_MIN_SUPPORT = 2    # 副次音を支える倍音の最低本数
-_SIM_SEC_IN_PRIM = 0.60  # 副次音が鳴っているフレームのうち主音も鳴っている割合
-_SIM_PRIM_IN_SEC = 0.20  # 主音が鳴っているフレームのうち副次音も鳴っている割合
-_SIM_LEVEL = 0.25       # 「鳴っている」判定のフレーム強度（2音の最大比に対する相対値）
+_MIN_FUND_RATIO = 2.5   # 副次音候補の基音ピークがスペクトル底面の何倍以上必要か（倍音ゴースト対策）
+_SEC_MAX_SPAN = 22      # 主音と副次音の最大音程差（半音）。ギターの押さえ方としてあり得ない間隔の誤誤検出を弾く
+_SIM_SEC_IN_PRIM = 0.45  # 副次音が鳴っているフレームのうち主音も鳴っている割合
+_SIM_PRIM_IN_SEC = 0.10  # 主音が鳴っているフレームのうち副次音も鳴っている割合
+_SIM_LEVEL = 0.15       # 「鳴っている」判定のフレーム強度（2音の最大比に対する相対値）
 _TRIM_LEVEL = 0.15      # ノート終端トリムの閾値（減衰音を切らなすぎない）
 _MERGE_GAP = 0.04       # 同一音高の隣接ノートを結合するギャップ
 
@@ -126,7 +131,12 @@ def _peak(spectrum: np.ndarray, f: float, sr: int, n_fft: int) -> float:
 
 
 def _mask_harmonics(spectrum: np.ndarray, f0: float, sr: int, n_fft: int):
-    """f0 の倍音付近のビンをゼロにする（検出済み音の影響を除く）"""
+    """f0 の倍音付近のビンをゼロにする（検出済み音の影響を除く）
+
+    幅は ±_MASK_BINS ビン固定。比例幅（低次で狭く）にすると近接候補が
+    増えすぎてピック順位が乱れ、誤検出が96音も増えることが実測で判明した
+    （幅広マスクは「1音の候補クラスタをまとめて消す」抑制としても働く）。
+    """
     for k in range(1, _MASK_HARMONICS + 1):
         b = int(round(f0 * k * n_fft / sr))
         lo, hi = max(1, b - _MASK_BINS), min(len(spectrum) - 1, b + _MASK_BINS)
@@ -438,6 +448,8 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
         midi_sec = int(round(69.0 + 12.0 * np.log2(f_sec / 440.0)))
         if midi_sec == seg["midi"]:
             return
+        if abs(midi_sec - seg["midi"]) > _SEC_MAX_SPAN:
+            return  # 押さえ方として同時に鳴らない間隔（倍音の誤検出）
         notes.append({
             "start": round(span[0], 3),
             "end": round(span[1], 3),
@@ -446,13 +458,16 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
             "sec": True,
         })
 
+    if os.environ.get("GAT_DEBUG_SEGS"):
+        print("SEGS:", [(round(s["start"], 3), round(s["end"], 3), s["midi"], bool(s.get("bend"))) for s in out], file=sys.stderr)
     notes = []
     for seg in out:
         frames = seg_frames(seg["start"], seg["end"])
         if frames.size == 0:
             notes.append({**seg, "evidence": 1.0, "sec": False})
             continue
-        S_seg = np.median(mags[:, frames], axis=1)
+        # 上位寄りの統計量で見る（中央値だと減衰の速い和音構成音が希釈される）
+        S_seg = np.percentile(mags[:, frames], 75, axis=1)
         f_prim = 440.0 * 2.0 ** ((seg["midi"] - 69.0) / 12.0)
 
         # 基音がほぼ無いセグメント = 複数音の共通周期をpyinが誤検出している
@@ -464,7 +479,7 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
             ref = 0.0
             picked = []
             attempts = 0
-            while len(picked) < 3 and attempts < 5:
+            while len(picked) < 3 and attempts < 8:
                 attempts += 1
                 sal = _salience(S_work, cand_idx)
                 k_best = int(np.argmax(sal))
@@ -476,6 +491,10 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
                 elif s_best < _SEC_MIN_RATIO * ref:
                     break
                 f_v = 440.0 * 2.0 ** ((cand_mids[k_best] - 69.0) / 12.0)
+                # 基音そのものが無い候補は下音の倍音がすり抜けたゴースト → 次候補へ
+                if _peak(S_work, f_v, sr, _N_FFT) < _MIN_FUND_RATIO * spec_floor:
+                    _mask_harmonics(S_work, f_v, sr, _N_FFT)
+                    continue
                 if _support_count(S_work, f_v, sr, _N_FFT, spec_floor) < _SEC_MIN_SUPPORT:
                     break
                 ratio = s_best / ref
@@ -493,6 +512,15 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
                     continue
                 # 音での確認: フレーム単位で同時に鳴っている声だけ採用
                 if picked and not is_simultaneous(picked[0], f_v, frames):
+                    continue
+                # 押さえ方として同時に鳴らない間隔（倍音の誤検出）。
+                # この分岐の seg["midi"] は共通周期の誤った基音のことがある
+                # （例: ダブルストップで 40 を拾う）ため、実際の声どうしで判定する
+                mid_v = int(round(69.0 + 12.0 * np.log2(f_v / 440.0)))
+                if picked and min(
+                    abs(mid_v - int(round(69.0 + 12.0 * np.log2(fp / 440.0))))
+                    for fp in picked
+                ) > _SEC_MAX_SPAN:
                     continue
                 picked.append(f_v)
                 notes.append({
@@ -512,12 +540,12 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
         if seg.get("bend"):
             continue
 
-        # マスク法で副次音を最大2つまで検出
+        # マスク法で副次音を最大4つまで検出（4声までの和音に対応）
         S_work = S_seg.copy()
         _mask_harmonics(S_work, f_prim, sr, _N_FFT)
         found = []
         attempts = 0
-        while len(found) < 2 and attempts < 4:
+        while len(found) < 4 and attempts < 10:
             attempts += 1
             peaks = S_work[cand_idx].max(axis=2)  # (C, H)
             sal = peaks @ _HARM_W
@@ -526,6 +554,10 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
             if ratio < _SEC_MIN_RATIO:
                 break
             f_sec = 440.0 * 2.0 ** ((cand_mids[k_best] - 69.0) / 12.0)
+            # 基音そのものが無い候補は下音の倍音のゴースト（誤爆）→ マスクして次候補へ
+            if _peak(S_seg, f_sec, sr, _N_FFT) < _MIN_FUND_RATIO * spec_floor:
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
             if _support_count(S_work, f_sec, sr, _N_FFT, spec_floor) < _SEC_MIN_SUPPORT:
                 # サリエンスは立つが倍音の裏付けがない → そこで打ち切り
                 break
@@ -534,6 +566,11 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
             if dup or (near and ratio < _SEC_NEAR_RATIO):
                 # 主音・検出済み音の近傍候補はビブラートの広がりの疑い →
                 # マスクして次に強い候補を探す
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            sec_mid = int(round(69.0 + 12.0 * np.log2(f_sec / 440.0)))
+            if abs(sec_mid - seg["midi"]) > _SEC_MAX_SPAN:
+                # 押さえ方として同時に鳴らない間隔 → 倍音の誤検出として棄却
                 _mask_harmonics(S_work, f_sec, sr, _N_FFT)
                 continue
             found.append(f_sec)
@@ -545,6 +582,170 @@ def extract_notes(y: np.ndarray, sr: int, hop_length: int = 256):
             excess = _octave_excess(S_seg, f_prim, sr, _N_FFT)
             if excess > 0:
                 add_secondary(notes, seg, f_prim * 2.0, max(0.3, excess))
+
+    # --- Stage 5b: イベント（時間的な塊）単位の声の補完 ---
+    # 実測で、和音の構成音がスペクトル上に十分な強度で存在するのに
+    # セグメント単位の探索では拾えないケースが多数あった:
+    #   - 構成音がセグメント境界の外（ストラムの前後）で鳴っている
+    #   - 1つの和音が声ごとにセグメントに分かれて互いの窓から漏れる
+    #   - ダブルストップで pyin の f0 が混同し、セグメント自体が別音になる
+    # 時間的に連続するセグメントの塊（イベント）と、ノート化されていない
+    # 強いオンセットを対象に、追加の声を探索する。
+    ev_list: list = []
+    for seg in sorted(out, key=lambda s: s["start"]):
+        if ev_list and seg["start"] - ev_list[-1][1] < 0.30:
+            ev_list[-1][1] = max(ev_list[-1][1], seg["end"])
+        else:
+            ev_list.append([seg["start"], seg["end"]])
+    p90_on = float(np.percentile(onset_env, 90)) if onset_env.size else 0.0
+    if p90_on > 0:
+        for i_on in range(1, len(onset_env) - 1):
+            if onset_env[i_on] < 0.5 * p90_on:
+                continue
+            if onset_env[i_on] < onset_env[i_on - 1] or onset_env[i_on] < onset_env[i_on + 1]:
+                continue
+            t_on = float(times[i_on])
+            if any(n["start"] - 0.2 <= t_on <= n["end"] for n in notes):
+                continue  # 既存ノートの鳴っている時間帯
+            if any(e[0] - 0.1 <= t_on <= e[1] for e in ev_list):
+                continue  # 既存イベント内
+            ev_list.append([t_on - 0.10, min(t_on + 0.85, float(times[-1])), "onset"])
+
+    for ev in ([] if os.environ.get("GAT_NO5B") else ev_list):  # デバッグ: GAT_NO5B=1 で Stage5b 無効化
+        ev_t0, ev_t1 = float(ev[0]), float(ev[1])
+        onset_only = len(ev) > 2 and ev[2] == "onset"
+        frames = seg_frames(ev_t0, ev_t1)
+        if frames.size < 2:
+            continue
+        in_ev = [
+            n for n in notes
+            if n["start"] < ev_t1 + 0.05 and n["end"] > ev_t0 - 0.05
+        ]
+        if any(n.get("bend") for n in in_ev) and not any(not n.get("bend") for n in in_ev):
+            continue  # ベンド中のセグメントのみのイベントはリーク対策で対象外
+        known = sorted({int(round(float(n["midi"]))) for n in in_ev})
+        if not onset_only and len(known) >= 5:
+            continue
+        S_ev = np.percentile(mags[:, frames], 75, axis=1)
+        f_known = [440.0 * 2.0 ** ((m - 69.0) / 12.0) for m in known]
+        sal_ref = (
+            max(float(_salience(S_ev, cand_idx_row_for(f))) for f in f_known)
+            if f_known
+            else float((S_ev[cand_idx].max(axis=2) @ _HARM_W).max())
+        )
+        if sal_ref <= 0:
+            continue
+
+        # オクターブの同時発音は主音マスクで消えるため、マスク前に判定する。
+        # 過剰判定は各声の鳴っている区間のスペクトルで行う（イベント全体の
+        # スペクトルでは複数の和音の倍音が混ざり、単音でも誤発火することが
+        # 実測で判明した）。
+        seen_oct: set = set()
+        for n_v in list(in_ev):
+            m_v = int(round(float(n_v["midi"])))
+            if m_v in seen_oct or len(known) >= 5:
+                continue
+            seen_oct.add(m_v)
+            if any(abs((m_v + 12) - int(round(float(n2["midi"])))) <= 1 for n2 in in_ev):
+                continue  # オクターブ上の声は既に検出済み
+            f_k = 440.0 * 2.0 ** ((m_v - 69.0) / 12.0)
+            fr_k = seg_frames(n_v["start"], n_v["end"])
+            if fr_k.size < 2:
+                continue
+            S_k = np.percentile(mags[:, fr_k], 75, axis=1)
+            excess = _octave_excess(S_k, f_k, sr, _N_FFT)
+            if excess > 0:
+                pseudo = {
+                    "start": max(ev_t0, float(n_v["start"]) - 0.3),
+                    "end": min(ev_t1, float(n_v["end"]) + 0.3),
+                    "midi": m_v,
+                }
+                before = len(notes)
+                if os.environ.get("GAT_DEBUG_SEGS"):
+                    print(f"5B-RESCUE f_k={f_k:.1f} excess={excess:.2f}", file=sys.stderr)
+                add_secondary(notes, pseudo, f_k * 2.0, max(0.3, excess))
+                if len(notes) > before:
+                    known.append(m_v + 12)
+                    f_known.append(f_k * 2.0)
+
+        S_work = S_ev.copy()
+        for f_k in f_known:
+            _mask_harmonics(S_work, f_k, sr, _N_FFT)
+        picked: list = []
+        attempts = 0
+        while len(picked) < 4 and attempts < 10:
+            attempts += 1
+            peaks = S_work[cand_idx].max(axis=2)
+            sal = peaks @ _HARM_W
+            k_best = int(np.argmax(sal))
+            ratio = float(sal[k_best] / sal_ref)
+            if ratio < _SEC_MIN_RATIO:
+                break
+            f_sec = 440.0 * 2.0 ** ((cand_mids[k_best] - 69.0) / 12.0)
+            if _peak(S_ev, f_sec, sr, _N_FFT) < _MIN_FUND_RATIO * spec_floor:
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            if _support_count(S_work, f_sec, sr, _N_FFT, spec_floor) < _SEC_MIN_SUPPORT:
+                break
+            sec_mid = int(round(69.0 + 12.0 * np.log2(f_sec / 440.0)))
+            # 候補のピーク時刻で、その場で鳴っている声だけを重複・間隔の基準にする
+            # （イベントは複数の和音を含むことがあるため、イベント全体では判定しない）
+            env = _frame_salience(mags[:, frames], cand_idx_row_for(f_sec))
+            if env.size:
+                t_c = float(mf_times[frames][int(np.argmax(env))])
+            else:
+                t_c = (ev_t0 + ev_t1) / 2.0
+            near_notes = [n for n in in_ev if n["start"] - 0.15 <= t_c <= n["end"] + 0.15]
+            dup = any(
+                abs(sec_mid - int(round(float(n["midi"])))) <= 1 for n in near_notes
+            ) or any(abs(f_sec - f) / f < 0.04 for f in picked)
+            if dup:
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            refs = [float(n["midi"]) for n in near_notes] + [
+                69.0 + 12.0 * np.log2(f / 440.0) for f in picked
+            ]
+            if refs and min(abs(sec_mid - r) for r in refs) > _SEC_MAX_SPAN:
+                # 押さえ方として同時に鳴らない間隔（倍音の誤検出）
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            if onset_only and not known and not picked:
+                # オンセットイベントの最初の声（pyin が追えていない本命）
+                span = _trim_span(env, mf_times[frames], mf_hop, ev_t0, ev_t1)
+                if span is None:
+                    _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                    continue
+                notes.append({
+                    "start": round(span[0], 3),
+                    "end": round(span[1], 3),
+                    "midi": sec_mid,
+                    "evidence": 1.0,
+                    "sec": False,
+                })
+                known.append(sec_mid)
+                f_known.append(f_sec)
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            if near_notes:
+                f_ref = 440.0 * 2.0 ** ((float(near_notes[0]["midi"]) - 69.0) / 12.0)
+            else:
+                f_ref = f_known[0] if f_known else picked[0]
+            # 同時性・スパン判定は候補の鳴っている時間帯（±0.6秒）に限定する
+            pseudo = {
+                "start": max(ev_t0, t_c - 0.6),
+                "end": min(ev_t1, t_c + 0.6),
+                "midi": int(round(69.0 + 12.0 * np.log2(f_ref / 440.0))),
+            }
+            if abs(12.0 * np.log2(f_sec / max(f_ref, 1e-9))) < _SEC_NEAR_ST and ratio < _SEC_NEAR_RATIO:
+                _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+                continue
+            before = len(notes)
+            if os.environ.get("GAT_DEBUG_SEGS"):
+                print(f"5B-ADD f={f_sec:.1f} ratio={ratio:.2f} t={t_c:.2f}", file=sys.stderr)
+            add_secondary(notes, pseudo, f_sec, ratio)
+            _mask_harmonics(S_work, f_sec, sr, _N_FFT)
+            if len(notes) > before:
+                picked.append(f_sec)
 
     # --- Stage 6: 同一音高の重なる/接するノートを結合 ---
     # 同時検出・pyinの振動で細かく分かれた同じ音を1ノートに戻す。

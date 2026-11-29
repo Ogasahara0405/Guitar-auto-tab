@@ -23,7 +23,7 @@ const n = (
 
 describe("cleanMelodyNotes", () => {
   it("断片ノート（極端に短い）を除去する", () => {
-    const notes = [n(0.0, MIN_DURATION - 0.01, 60, 1.0), n(1.0, 1.5, 62, 1.0)];
+    const notes = [n(0.0, MIN_DURATION - 0.01, 60, 0.5), n(1.0, 1.5, 62, 1.0)];
     const [kept, dropped] = cleanMelodyNotes(notes);
     expect(kept.map((x) => x.midi)).toEqual([62]);
     expect(dropped).toBe(1);
@@ -42,7 +42,7 @@ describe("cleanMelodyNotes", () => {
   it("同時に弾かれた根拠の弱い副次声を除去し、主音は残す", () => {
     const notes = [
       n(0.0, 0.5, 52, 1.0), // 主音
-      n(0.01, 0.5, 57, 0.32), // 同時・閾値未満 → 除去
+      n(0.01, 0.5, 57, SIMULTANEOUS_EVIDENCE - 0.05), // 同時・閾値未満 → 除去
     ];
     const [kept, dropped] = cleanMelodyNotes(notes);
     expect(kept.map((x) => x.midi)).toEqual([52]);
@@ -78,7 +78,7 @@ describe("cleanMelodyNotes", () => {
     // 回帰テスト: 開始が0.26秒以上ずれて重なるだけの弱い声は除去される
     const notes = [
       n(0.0, 1.0, 60, 1.0), // 主音
-      n(0.26, 0.9, 72, 0.42), // オクターブ上の倍音誤検出（非同時）→ 除去
+      n(0.26, 0.9, 72, STRICT_EVIDENCE - 0.05), // オクターブ上の倍音誤検出（非同時・弱い）→ 除去
     ];
     const [kept, dropped] = cleanMelodyNotes(notes);
     expect(kept.map((x) => x.midi)).toEqual([60]);
@@ -89,7 +89,7 @@ describe("cleanMelodyNotes", () => {
     // 回帰テスト: tone除去で主音だけ落ちた副次声の残骸を除去する
     const notes = [
       n(0.0, 0.8, 60, 0.8), // 主音は無い（evidence 1.0 が無い）→ 強い声は残す
-      n(0.05, 0.7, 72, 0.45), // 孤児の弱い声 → 除去
+      n(0.05, 0.7, 72, STRICT_EVIDENCE - 0.05), // 孤児の弱い声 → 除去
     ];
     const [kept, dropped] = cleanMelodyNotes(notes);
     expect(kept.map((x) => x.midi)).toEqual([60]);
@@ -97,7 +97,7 @@ describe("cleanMelodyNotes", () => {
   });
 
   it("孤児クラスタで全員が弱ければ全員除去する", () => {
-    const notes = [n(0.0, 0.6, 60, 0.45), n(0.1, 0.6, 72, 0.4)];
+    const notes = [n(0.0, 0.6, 60, STRICT_EVIDENCE - 0.05), n(0.1, 0.6, 72, STRICT_EVIDENCE - 0.1)];
     const [kept, dropped] = cleanMelodyNotes(notes);
     expect(kept).toHaveLength(0);
     expect(dropped).toBe(2);

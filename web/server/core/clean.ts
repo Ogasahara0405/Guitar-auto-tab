@@ -26,9 +26,9 @@ export const MIN_DURATION = 0.07;
 /** これ未満のノートは、根拠が強い場合のみ残す（秒） */
 export const SHORT_DURATION = 0.12;
 /** 非同時の副次声・孤児クラスタに要求する evidence */
-export const STRICT_EVIDENCE = 0.5;
+export const STRICT_EVIDENCE = 0.35;
 /** 同時に弾かれた副次声に要求する evidence（本物の控えめな同時発音を守る） */
-export const SIMULTANEOUS_EVIDENCE = 0.4;
+export const SIMULTANEOUS_EVIDENCE = 0.28;
 /** 同時発音とみなす主音との開始時刻差（秒） */
 export const SIMULTANEOUS_WINDOW = 0.1;
 /** クラスタを同一視する実時間的な重なり（秒） */
@@ -78,7 +78,9 @@ export function cleanMelodyNotes(notes: PerceptionNote[]): [PerceptionNote[], nu
   for (const n of notes) {
     const dur = n.end - n.start;
     const ev = n.evidence ?? 1.0;
-    if (dur < MIN_DURATION) {
+    // 根拠が極めて強い短いノートは、セグメント境界で短く切られた
+    // 和音構成音・ミュート弾きの実物なので残す
+    if (dur < MIN_DURATION && ev < 0.75) {
       dropped += 1;
       continue;
     }

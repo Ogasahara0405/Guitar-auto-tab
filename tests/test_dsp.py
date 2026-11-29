@@ -312,9 +312,9 @@ def test_fret_markers_diagonal():
     W, H, FPS, DUR = 640, 360, 30, 1.0
     n_frames = int(DUR * FPS)
     frames = np.full((n_frames, H, W, 3), 210, dtype=np.uint8)
-    th = np.deg2rad(30.0)
+    th = np.deg2rad(25.0)
     dx, dy = float(np.cos(th)), float(np.sin(th))
-    cx, cy, b = 150.0, 200.0, 500.0
+    cx, cy, b = 80.0, 80.0, 420.0
 
     def pos(f):
         u = b * (1 - 2 ** (-f / 12))

@@ -35,6 +35,22 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 
+def _json_clean(o):
+    """NaN/Inf を None に、numpy スカラーを Python 型に正規化する"""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {str(k): _json_clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_json_clean(v) for v in o]
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        v = float(o)
+        return v if math.isfinite(v) else None
+    return o
+
+
 def _dump(obj) -> None:
     """NaN/Inf を含まない安全な JSON を stdout へ出力する
 
@@ -42,23 +58,8 @@ def _dump(obj) -> None:
     専用マーカー行の後ろに JSON を1行で置いて flush する。
     （クライアントは最後のマーカー以降を JSON として読む）
     """
-
-    def clean(o):
-        if isinstance(o, float):
-            return o if math.isfinite(o) else None
-        if isinstance(o, dict):
-            return {str(k): clean(v) for k, v in o.items()}
-        if isinstance(o, (list, tuple)):
-            return [clean(v) for v in o]
-        if isinstance(o, (np.integer,)):
-            return int(o)
-        if isinstance(o, (np.floating,)):
-            v = float(o)
-            return v if math.isfinite(v) else None
-        return o
-
     # コンソールエンコードに依存しないようバイト列で直接書く（μ 等の文字対策）
-    payload = ("\n" + JSON_MARKER + json.dumps(clean(obj), ensure_ascii=False) + "\n").encode("utf-8")
+    payload = ("\n" + JSON_MARKER + json.dumps(_json_clean(obj), ensure_ascii=False) + "\n").encode("utf-8")
     sys.stdout.buffer.write(payload)
     sys.stdout.buffer.flush()
 
@@ -160,21 +161,25 @@ def cmd_perceive(args) -> None:
         chords_out = ch["chords"]
         chords_tempo = round(ch["tempo"], 2)
 
-    _dump(
-        {
-            "duration": round(duration, 3),
-            "tempo": round(tempo, 2),
-            "chords_tempo": chords_tempo,
-            "separated": separated,
-            "mode": args.mode,
-            "audio_file": Path(wav_path).name,
-            "notes": notes,
-            "chords": chords_out,
-            "play": play,
-            "beats": beats,
-            "barlines": barlines,
-        }
+    result = {
+        "duration": round(duration, 3),
+        "tempo": round(tempo, 2),
+        "chords_tempo": chords_tempo,
+        "separated": separated,
+        "mode": args.mode,
+        "audio_file": Path(wav_path).name,
+        "notes": notes,
+        "chords": chords_out,
+        "play": play,
+        "beats": beats,
+        "barlines": barlines,
+    }
+    # 診断・再解析用に知覚JSON（フィルタ前の全ノート）をファイルにも残す
+    (out / "perception.json").write_text(
+        json.dumps(_json_clean(result), ensure_ascii=False, indent=1),
+        encoding="utf-8",
     )
+    _dump(result)
 
 
 def cmd_frames(args) -> None:

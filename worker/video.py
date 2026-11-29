@@ -86,7 +86,7 @@ EVENT_MIN_DIST = 0.15    # 動作イベント間の最小間隔（秒）
 MARKER_FRETS = (3, 5, 7, 9, 12, 15, 17, 19, 21)
 MARKER_W, MARKER_H = 480, 320  # マーカー検出フレーム（検出座標はこの幅基準）
 MARKER_SAMPLES = 6             # 動画全体から等間隔にサンプリングする枚数
-MARKER_MIN_DOTS = 3            # 信頼するのに必要なマーカー数
+MARKER_MIN_DOTS = 5            # 信頼するのに必要なマーカー数（少ない点での当てはめ=誤検出を防ぐ）
 DOT_AREA = (6, 400)            # 黒丸1つの画素数の範囲
 DOT_FIT_TOL = 3.5              # スケール長モデルに合う許容誤差（ピクセル）
 NECK_PAD = 0.05                # ネック領域のナット側の余裕（スケール長比）
@@ -328,10 +328,10 @@ def _fit_fret_map(dots: list) -> dict | None:
     """
     if len(dots) < MARKER_MIN_DOTS:
         return None
-    # 黒丸はネック上（画面上部側）にある。画面下のタブ表示領域など
-    # 他の暗い領域を誤検出した場合は候補から外す
+    # 黒丸はネック上にある。画面下のタブ表示領域など他の暗い領域を
+    # 誤検出した場合は候補から外す（フレーム高の72%より下＝タブ表示帯を除外）
     pts = sorted(((float(x), float(y)) for x, y, _ in dots), key=lambda p: p[0])[:12]
-    pts = [(x, y) for x, y in pts if y < 200.0]
+    pts = [(x, y) for x, y in pts if y < 0.72 * MARKER_H]
     if len(pts) < MARKER_MIN_DOTS:
         return None
     xy = np.array([[x, y] for x, y in pts], dtype=float)
@@ -349,7 +349,9 @@ def _fit_fret_map(dots: list) -> dict | None:
     us = {n: _scale_u(n) for n in MARKER_FRETS}
 
     def fit(a: float, b: float):
-        if b < 30.0:  # スケール長は正（軸の向きはフレットが増える向き）
+        # スケール長は正・かつ物理的にあり得る大きさ（画面の片隅に小さく
+        # 乗る程度の "ネック" は誤検出ドットの直線なので弾く）
+        if b < 150.0:
             return None
         inliers = []
         for k, u in enumerate(u_pts):
@@ -366,7 +368,7 @@ def _fit_fret_map(dots: list) -> dict | None:
         uv = np.array([u for u, _n in inliers])
         sol, *_ = np.linalg.lstsq(A, uv, rcond=None)
         a2, b2 = float(sol[0]), float(sol[1])
-        if b2 < 30.0:
+        if b2 < 150.0:
             return None
         resid = float(np.mean([abs(u - (a2 + b2 * us[n])) for u, n in inliers]))
         if resid > DOT_FIT_TOL:
@@ -393,7 +395,7 @@ def _fit_fret_map(dots: list) -> dict | None:
                     if f1 == f2:
                         continue
                     b = du / (us[f2] - us[f1])
-                    if b < 30.0:  # スケール長は正（フレットが増える向きに軸を取る）
+                    if b < 150.0:  # スケール長は正・物理的にあり得る大きさ
                         continue
                     r = fit(float(u_pts[i]) - b * us[f1], b)
                     if r and (
@@ -433,4 +435,10 @@ def analyze_fret_map(src: str) -> dict | None:
             fmap["w"] = int(gray.shape[1])
             fmap["h"] = int(gray.shape[0])
             best = fmap
+    # 品質ゲート: 少数点の当てはめは誤検出ドットの直線配列であることが多く、
+    # そのまま使うと押さえ方を壊すため、確かな校正のみを採用する
+    if best is None:
+        return None
+    if best["inliers"] < 7 or best["residual"] > 1.2 or best["b"] < 250.0:
+        return None
     return best
