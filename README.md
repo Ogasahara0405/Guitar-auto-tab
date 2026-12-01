@@ -126,6 +126,10 @@ worker/              # 採譜ワーカー（Python・DSP知覚層。CLIでJSON�
   video.py           # 映像の知覚（フレーム抽出・演奏動作解析・指板マーカー校正）
   handtrack.py       # 手の追跡（MediaPipe Hands + ByteTrack: フレット/弦の推定）
   tuning.py          # チューニング定数（開放弦MIDI・最大フレット）
+  train_ranker.py    # 押さえ方ランカーの学習（2層MLP・PyTorch）→ web/shared/placement_ranker.json
+                     #   学習データ: _ref/ref_points.json（正解タブ）/ _ref/ref_extra.json（追加タブ）/
+                     #   _ref/ref_added.json（実在の押さえ方50件を手で列挙）/ _ref/guitarset_annotation.zip
+                     #   再学習: .\.venv\Scripts\python.exe -m worker.train_ranker
 web/                 # Webアプリ（Nuxt 3 / Vue 3 / TypeScript）— UI + API + 決定ロジック
   shared/
     schema.ts        # 契約（zod）— API/ワーカー/analysis.json の単一情報源

@@ -11,6 +11,13 @@
     python -m worker.train_ranker --ref _ref/ref_points.json \
         --out web/shared/placement_ranker.json
 
+学習データの出所:
+    --ref        正解タブ（ベンチマークの正解。重み30倍）
+    --extra-ref  動画のタブから追加で読み取った押さえ方（重み10倍）
+    --added-ref  実在の押さえ方（オープン/バレエ/パワー/ダブルストップ/
+                 オクターブ/トライアド）を手で列挙した追加データ（重み10倍）。
+                 動画由来ではないので別ファイルにし、出所が分かるようにしている
+
 特徴量（組合せ単位・次元8。TS 側と完全に一致させること）:
     fret_mean / fret_mean^2 / fret_max / fret_span /
     n_open / string_span / n_notes / midi_mean
@@ -356,23 +363,28 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", default="_ref/ref_points.json")
     ap.add_argument("--extra-ref", default="_ref/ref_extra.json")
+    ap.add_argument("--added-ref", default="_ref/ref_added.json")
     ap.add_argument("--guitarset", default="_ref/guitarset_annotation.zip")
     ap.add_argument("--out", default="web/shared/placement_ranker.json")
     ap.add_argument("--loo", action="store_true")
     args = ap.parse_args()
     ref = json.load(open(args.ref, encoding="utf-8"))
     tab_events = build_events(ref)
-    extra = (
-        build_events(json.load(open(args.extra_ref, encoding="utf-8")))
-        if os.path.exists(args.extra_ref)
-        else []
-    )
+
+    def load_events(path: str) -> list:
+        return build_events(json.load(open(path, encoding="utf-8"))) if os.path.exists(path) else []
+
+    extra = load_events(args.extra_ref)
+    added = load_events(args.added_ref)
     gs_events = load_guitarset_events(args.guitarset) if os.path.exists(args.guitarset) else []
-    print(f"学習イベント: GuitarSet {len(gs_events)} / 正解タブ {len(tab_events)} / 追加タブ {len(extra)}")
+    print(
+        f"学習イベント: GuitarSet {len(gs_events)} / 正解タブ {len(tab_events)}"
+        f" / 追加タブ {len(extra)} / 追加データ {len(added)}"
+    )
     # GuitarSet（演奏の選好・大規模）で一般構造を学び、
     # タブのイベントを重み付けしてタブの選好に寄せる。
     # 過学習対策としてブートストラップ・アンサンブルで学習する
-    weighted = list(gs_events) + tab_events * 30 + extra * 10
+    weighted = list(gs_events) + tab_events * 30 + extra * 10 + added * 10
     epochs = int(os.environ.get("RANK_EPOCHS", "25"))
     k = int(os.environ.get("RANK_MODELS", "5"))
     models, mean, std, accs = train_ensemble(weighted, k=k, epochs=epochs)
@@ -380,6 +392,8 @@ def main() -> int:
     print(f"アンサンブル正解タブ精度: {eval_ensemble(models, mean, std, tab_events):.1%}")
     if extra:
         print(f"追加タブ精度: {eval_ensemble(models, mean, std, extra):.1%}")
+    if added:
+        print(f"追加データ精度: {eval_ensemble(models, mean, std, added):.1%}")
     if gs_events:
         print(f"GuitarSetホールドアウト精度: {eval_ensemble(models, mean, std, gs_events[::10]):.1%}")
     export_ensemble(models, mean, std, args.out)
