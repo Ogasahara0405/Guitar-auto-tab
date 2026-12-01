@@ -1,0 +1,23 @@
+[
+  {"n": 23, "t": 110, "notes": [{"string": 4, "fret": 7}]},
+  {"n": 24, "t": 115, "notes": [{"string": 4, "fret": 7}]},
+  {"n": 25, "t": 120, "notes": [{"string": 4, "fret": 6}]},
+  {"n": 26, "t": 125, "notes": [{"string": 3, "fret": 13}]},
+  {"n": 27, "t": 130, "notes": [{"string": 3, "fret": 18}]},
+  {"n": 28, "t": 135, "notes": [{"string": 4, "fret": 20}]},
+  {"n": 29, "t": 140, "notes": [{"string": 3, "fret": 6}]},
+  {"n": 30, "t": 145, "notes": [{"string": 3, "fret": 17}]},
+  {"n": 31, "t": 150, "notes": []},
+  {"n": 32, "t": 155, "notes": []},
+  {"n": 33, "t": 160, "notes": []},
+  {"n": 34, "t": 165, "notes": [{"string": 4, "fret": 5}, {"string": 5, "fret": 3}]},
+  {"n": 35, "t": 170, "notes": [{"string": 4, "fret": 8}, {"string": 5, "fret": 6}]},
+  {"n": 36, "t": 175, "notes": [{"string": 4, "fret": 9}, {"string": 5, "fret": 7}]},
+  {"n": 37, "t": 180, "notes": [{"string": 4, "fret": 9}]},
+  {"n": 38, "t": 185, "notes": [{"string": 4, "fret": 7}]},
+  {"n": 39, "t": 190, "notes": [{"string": 4, "fret": 12}, {"string": 5, "fret": 10}]},
+  {"n": 40, "t": 195, "notes": [{"string": 4, "fret": 10}, {"string": 5, "fret": 8}]},
+  {"n": 41, "t": 200, "notes": [{"string": 4, "fret": 13}]},
+  {"n": 42, "t": 205, "notes": [{"string": 4, "fret": 10}]},
+  {"n": 43, "t": 210, "notes": []}
+]

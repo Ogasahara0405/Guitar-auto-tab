@@ -9,6 +9,7 @@ import type { AnalysisResult, ChordStyle, Mode } from "~/shared/schema";
 export type { Mode, ChordStyle };
 
 export interface AnalyzeParams {
+  placement?: "natural" | "played";
   mode: Mode;
   chordStyle: ChordStyle;
   url: string;
@@ -32,6 +33,7 @@ export function analyze(p: AnalyzeParams): Promise<AnalysisResult> {
   const fd = new FormData();
   fd.append("mode", p.mode);
   fd.append("chord_style", p.chordStyle);
+  fd.append("placement", p.placement ?? "natural");
   if (p.url) fd.append("url", p.url);
   if (p.file) fd.append("file", p.file);
   return apiCall<AnalysisResult>("/api/analyze", { method: "POST", body: fd });

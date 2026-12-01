@@ -30,6 +30,7 @@ function synthPlay(overrides: Partial<PlayData> = {}): PlayData {
     neck_xs: times.map(() => null),
     neck_ys: times.map(() => null),
     fret_map: null,
+    hands: null,
     ...overrides,
   };
 }
@@ -155,5 +156,115 @@ describe("gateChords", () => {
     const { chords: kept, dropped } = gateChords(chords, play);
     expect(kept.map((c) => c.label)).toEqual(["Am"]);
     expect(dropped).toBe(1);
+  });
+});
+
+describe("hands（深層学習の手の追跡）のヒント", () => {
+  const obs = (fret: number | null, lane: number | null, conf = 0.9) => ({
+    x: 0.5,
+    y: 0.4,
+    fret,
+    string_lane: lane,
+    string_lanes: 6,
+    conf,
+  });
+  const sample = (t: number, fretting: ReturnType<typeof obs> | null) => ({ t, fretting, picking: null });
+
+  it("手の追跡のフレットを優先して fretHints にする（neck_xs 無しでも）", () => {
+    const play = synthPlay({
+      hands: {
+        fps: 8,
+        frames: 32,
+        samples: [
+          sample(0.65, obs(7, 2)),
+          sample(0.75, obs(7, 2)),
+          sample(1.95, obs(14, 0)),
+          sample(2.05, obs(14, 0)),
+        ],
+      },
+    });
+    const { notes: kept, fretHints } = gateNotes(notes, play);
+    expect(kept.map((n) => n.start)).toEqual([0.7, 2.0]);
+    expect(fretHints.get(0.7)).toBe(7);
+    // midi 64 の押さえ方（0/5/9/14/19F）に整合する 14 が使われる
+    expect(fretHints.get(2.0)).toBe(14);
+  });
+
+  it("手の追跡の弦レーンを laneHints にする", () => {
+    const play = synthPlay({
+      hands: { fps: 8, frames: 32, samples: [sample(0.65, obs(5, 2)), sample(0.75, obs(5, 2))] },
+    });
+    const { laneHints } = gateNotes(notes, play);
+    expect(laneHints.get(0.7)).toEqual([2, 6]);
+  });
+
+  it("信頼度が低い手の観測は使わず従来のヒントにフォールバックする", () => {
+    const play = synthPlay({
+      hands: { fps: 8, frames: 32, samples: [sample(0.65, obs(7, 2, 0.3))] },
+    });
+    const { fretHints, laneHints } = gateNotes(notes, play);
+    expect(fretHints.get(0.7)).toBeUndefined();
+    // 従来のイベント由来のレーンヒント（画面上レーン0/2）が使われる
+    expect(laneHints.get(0.7)).toEqual([0, 2]);
+  });
+
+  it("コード（同時発音）には弦レーンを割り当てない", () => {
+    const chord: PerceptionNote[] = [
+      { start: 0.7, end: 1.0, midi: 52, evidence: 1.0, tone: 1.0, bend: null, vibrato: null },
+      { start: 0.71, end: 1.0, midi: 57, evidence: 1.0, tone: 1.0, bend: null, vibrato: null },
+    ];
+    const play = synthPlay({
+      hands: { fps: 8, frames: 32, samples: [sample(0.65, obs(5, 2)), sample(0.75, obs(5, 2))] },
+    });
+    const { laneHints } = gateNotes(chord, play);
+    expect(laneHints.has(0.7)).toBe(false);
+  });
+
+  it("自己校正（fret未計算の観測＋fret_map）でもフレットを投影できる", () => {
+    // 手の観測は fret:null（分析時は校正が未確定）だが、play.fret_map が
+    // 後から付く（自己校正）ので、ヒント生成時に座標からフレットを求める
+    const fmap = { a: 100, b: 300, w: 480, h: 320, cx: null, cy: null, dx: null, dy: null, inliers: 8, residual: 0.3 };
+    const x7 = (100 + 300 * (1 - 2 ** (-7 / 12))) / 480;
+    const play = synthPlay({
+      fret_map: fmap,
+      hands: {
+        fps: 8,
+        frames: 32,
+        samples: [
+          sample(0.65, { x: x7, y: 0.5, fret: null, string_lane: null, string_lanes: null, conf: 0.9 }),
+          sample(0.75, { x: x7, y: 0.5, fret: null, string_lane: null, string_lanes: null, conf: 0.9 }),
+        ],
+      },
+    });
+    const { fretHints } = gateNotes(notes, play);
+    expect(fretHints.get(0.7)).toBe(7);
+  });
+
+  it("指先×音高整合スキャンで弾いている指のフレットを選ぶ", () => {
+    // midi 52 の押さえ方の候補フレットは 2/7/12。フレット5の指先は
+    // 整合せず、フレット7の指先だけがヒントになる（弾いている指の特定）
+    const fmap = { a: 100, b: 300, w: 480, h: 320, cx: null, cy: null, dx: null, dy: null, inliers: 8, residual: 0.3 };
+    const x = (n: number) => (100 + 300 * (1 - 2 ** (-n / 12))) / 480;
+    const obsTips = {
+      x: x(5),
+      y: 0.5,
+      tips: [
+        [x(5), 0.5],
+        [x(7), 0.45],
+      ],
+      fret: null,
+      string_lane: null,
+      string_lanes: null,
+      conf: 0.9,
+    };
+    const play = synthPlay({
+      fret_map: fmap,
+      hands: { fps: 8, frames: 32, samples: [sample(0.65, obsTips), sample(0.75, obsTips)] },
+    });
+    const oneNote: PerceptionNote[] = [
+      { start: 0.7, end: 1.0, midi: 52, evidence: 1.0, tone: 1.0, bend: null, vibrato: null },
+    ];
+    const { fretHints } = gateNotes(oneNote, play);
+    expect(fretHints.get(0.7)).toBe(7);
   });
 });

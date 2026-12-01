@@ -58,6 +58,8 @@ export function frameFor(frames: Record<string, string>, t: number, tol = 0.35):
 }
 
 export interface AnalyzeParams {
+  /** 押さえ方の出力方針: natural=音声から自然な割当 / played=動画の演奏ポジション優先 */
+  placement?: "natural" | "played";
   mode: Mode;
   chordStyle: ChordStyle;
   source: { kind: "url"; url: string } | { kind: "file"; path: string; filename: string };
@@ -110,7 +112,10 @@ export async function analyze(ctx: WorkerCtx, params: AnalyzeParams): Promise<An
     cleanDropped = d;
     // 映像（演奏動作）に忠実に選別し、弦/フレットを割り当てる
     const gated = gateNotes(cleaned, perc.play);
-    const assigned = assignFrets(gated.notes as RawNote[], gated.laneHints, gated.fretHints);
+    const assigned = assignFrets(gated.notes as RawNote[], gated.laneHints, gated.fretHints, {
+      hard: params.placement === "played",
+      fretTol: 1,
+    });
     notes = assigned.map((n) => ({
       start: n.start,
       end: n.end,
@@ -187,6 +192,7 @@ export async function analyze(ctx: WorkerCtx, params: AnalyzeParams): Promise<An
       video_frames: linked ? Object.keys(frames).length : null,
       tone_dropped: toneDropped,
       clean_dropped: cleanDropped,
+      placement: params.placement === "played" ? "played" : "natural",
       source_job: null,
       generated: new Date().toISOString().slice(0, 19),
       media_file: params.source.kind === "file" ? acq.media : null,

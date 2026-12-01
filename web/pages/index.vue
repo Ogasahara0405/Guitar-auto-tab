@@ -6,6 +6,7 @@ import { useTimeSource } from "~/composables/useTimeSource";
 
 const mode = ref<Mode>("melody");
 const chordStyle = ref<ChordStyle>("chord");
+const placement = ref("natural");
 const url = ref("");
 const busy = ref(false);
 const result = ref<AnalysisResult | null>(null);
@@ -29,12 +30,19 @@ async function handleAnalyze(file: File | null) {
   status.msg = "解析中… 30秒〜数分かかることがあります";
   status.error = false;
   try {
-    const params: AnalyzeParams = { mode: mode.value, chordStyle: chordStyle.value, url: trimmed, file };
+    const params: AnalyzeParams = {
+      mode: mode.value,
+      chordStyle: chordStyle.value,
+      placement: placement.value as "natural" | "played",
+      url: trimmed,
+      file,
+    };
     const res = await analyze(params);
     result.value = res;
     // ファイル入力時はアップロードしたメディアを再生、URL入力時はYouTube埋め込み
     playerUrl.value = file ? "" : trimmed;
-    status.msg = `完了: ${res.meta.title}（${res.meta.duration.toFixed(1)}秒）`;
+    const pos = res.meta.placement === "played" ? "・弾き方どおり" : "";
+    status.msg = `完了: ${res.meta.title}（${res.meta.duration.toFixed(1)}秒${pos}）`;
     status.error = false;
   } catch (e) {
     failWith(e);
@@ -76,7 +84,9 @@ async function handleImport(file: File) {
         <SourceForm
           :url="url"
           :busy="busy"
+          :placement="placement"
           @update:url="url = $event"
+          @update:placement="placement = $event"
           @analyze="handleAnalyze"
         />
         <div class="status" :class="{ error: status.error }">{{ status.msg }}</div>

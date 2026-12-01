@@ -8,3 +8,9 @@ yt-dlp
 imageio-ffmpeg
 # （任意・推奨）音源分離 Demucs は README「音源分離 Demucs の導入」の手順で導入してください
 # （torch をCPU版で先に導入してから demucs を入れると軽量です）
+# （任意・推奨）映像の手の追跡（深層学習）。無い環境では従来の映像解析に自動フォールバック
+# mediapipe（Apache-2.0）+ supervision（MIT、ByteTrack を含む）
+# ※バージョン固定に注意: mediapipe は 0.10.35 で旧 solutions API（手のランドマーク）が
+#   削除され、supervision は 0.28 以降で ByteTrack（追跡）が削除されているため
+mediapipe==0.10.21
+supervision==0.25.1

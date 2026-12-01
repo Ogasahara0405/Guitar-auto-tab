@@ -62,6 +62,7 @@ export const AnalysisMeta = contract({
     "不要音クリーニング（断片・弱い短音・根拠の弱い副次声）で除いたノート数",
   ),
   source_job: z.string().nullable().default(null).describe("磨き上げ元ジョブID（フレーム引き継ぎ用）"),
+  placement: z.string().nullable().default(null).describe("押さえ方の出力方針（natural / played）"),
   generated: z.string().nullable().default(null),
   media_file: z.string().nullable().default(null).describe("ブラウザ再生用の元メディア（ファイル入力時のみ）"),
 });
@@ -111,6 +112,29 @@ export const FretMap = z.object({
   residual: z.number(),
 });
 
+export const HandObs = z.object({
+  x: z.number().nullable().default(null).describe("正規化フレーム座標（0..1）"),
+  y: z.number().nullable().default(null).describe("正規化フレーム座標（0..1）"),
+  tips: z.array(z.array(z.number())).nullable().default(null)
+    .describe("指先5本の正規化座標 [[x,y], ...]（親指〜小指）"),
+  fret: z.number().nullable().default(null).describe("押さえているフレット（指板校正があるときのみ）"),
+  string_lane: z.number().nullable().default(null).describe("弦レーン順位（0..K-1・画面上で並び順）"),
+  string_lanes: z.number().nullable().default(null).describe("レーン総数 K"),
+  conf: z.number().describe("検出の信頼度（0..1）"),
+});
+
+export const HandSample = z.object({
+  t: z.number(),
+  fretting: HandObs.nullable().default(null),
+  picking: HandObs.nullable().default(null),
+});
+
+export const HandsData = z.object({
+  fps: z.number().default(8),
+  frames: z.number().int().default(0),
+  samples: z.array(HandSample).default([]),
+});
+
 export const PlayData = z.object({
   times: z.array(z.number()),
   energy: z.array(z.number()),
@@ -120,6 +144,7 @@ export const PlayData = z.object({
   neck_xs: z.array(z.number().nullable()),
   neck_ys: z.array(z.number().nullable()).default([]),
   fret_map: FretMap.nullable(),
+  hands: HandsData.nullable().default(null).describe("手の追跡（深層学習）。無い環境では null"),
 });
 
 export const PerceptionNote = z.object({

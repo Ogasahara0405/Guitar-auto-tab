@@ -4,10 +4,12 @@ import { ref } from "vue";
 defineProps<{
   url: string;
   busy: boolean;
+  placement: string;
 }>();
 
 const emit = defineEmits<{
   (e: "update:url", v: string): void;
+  (e: "update:placement", v: string): void;
   (e: "analyze", file: File | null): void;
 }>();
 
@@ -37,6 +39,17 @@ function onFileChange(e: Event) {
     <div class="group">
       <label for="file">または ファイル</label>
       <input id="file" type="file" accept="audio/*,video/*" @change="onFileChange" />
+    </div>
+    <div class="group">
+      <label for="placement">押さえ方</label>
+      <select
+        id="placement"
+        :value="placement"
+        @change="emit('update:placement', ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="natural">音声から自然な押さえ方</option>
+        <option value="played">動画の弾き方どおり（演奏ポジション）</option>
+      </select>
     </div>
     <button class="primary" :disabled="busy" @click="emit('analyze', file)">解析開始</button>
   </div>

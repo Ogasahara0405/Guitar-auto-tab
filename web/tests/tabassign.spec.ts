@@ -136,6 +136,21 @@ describe("assignFrets", () => {
     expect(Math.max(...frets) - Math.min(...frets)).toBeLessThanOrEqual(3);
   });
 
+  it("弾き方モードでは手のヒントの演奏ポジションが優先される", () => {
+    const notes: RawNote[] = [{ start: 0.7, end: 1.0, midi: 52, evidence: 1.0 }];
+    const fretHints: FretHints = new Map([[0.7, 7]]);
+    // 弾き方モード: ヒント（5弦7F）に厳密に一致する押さえ方に固定される
+    const played = assignFrets(notes, null, fretHints, { hard: true, fretTol: 1 });
+    expect(played).toHaveLength(1);
+    expect(played[0].fret).toBe(7);
+    expect(played[0].string).toBe(5);
+    checkTab(played);
+    // ヒントが割当不能な場合も自由な割当に落ちる（出力を壊さない）
+    const impossible = assignFrets(notes, null, new Map([[0.7, 99]]), { hard: true, fretTol: 1 });
+    expect(impossible).toHaveLength(1);
+    checkTab(impossible);
+  });
+
   it("候補（弦/フレット）が音域を正しく表す", () => {
     expect(candidates(40)).toEqual([[0, 0]]);
     expect(candidates(41)).toEqual([[0, 1]]);

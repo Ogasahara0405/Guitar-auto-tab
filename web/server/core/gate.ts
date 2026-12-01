@@ -100,6 +100,81 @@ export interface GateNotesResult {
   fretHints: FretHints;
 }
 
+/** 手の追跡（深層学習）から、ノートごとのフレットの手がかりを作る
+
+ * 指先5本をそれぞれ投影し、そのノートの音高を「どの弦で押さえても
+ * 成り立つか」のどれかに整合する指先だけを採用する（弾いている指を
+ * 直接特定する）。指先が無い観測は押弦点（中央値）にフォールバック。 */
+function handsFretHints(
+  notes: PerceptionNote[],
+  hands: PlayData["hands"],
+  fmap: PlayData["fret_map"],
+): FretHints {
+  const out: FretHints = new Map();
+  if (!hands || !hands.samples.length) return out;
+  const OPEN_MIDI = [64, 59, 55, 50, 45, 40];
+  for (const n of notes) {
+    const midi = Math.round(n.midi);
+    const alts = OPEN_MIDI.map((o) => midi - o).filter((f) => f >= 0 && f <= 22);
+    if (!alts.length) continue;
+    const votes: number[] = [];
+    for (const s of hands.samples) {
+      if (s.t < n.start - 0.25 || s.t > n.start + 0.15) continue;
+      const ob = s.fretting;
+      if (!ob || ob.conf < 0.5) continue;
+      const tips: [number, number][] =
+        ob.tips && ob.tips.length
+          ? (ob.tips as [number, number][])
+          : ob.x != null && ob.y != null
+            ? [[ob.x, ob.y]]
+            : [];
+      let bestFret: number | null = null;
+      let bestDist = Infinity;
+      for (const [tx, ty] of tips) {
+        const f = fmap ? fretAt(tx * fmap.w, ty * (fmap.h ?? 320), fmap) : (ob.fret ?? null);
+        if (f == null) continue;
+        const d = Math.min(...alts.map((a) => Math.abs(f - a)));
+        if (d <= 1 && d < bestDist) {
+          bestDist = d;
+          bestFret = f;
+        }
+      }
+      if (bestFret != null) votes.push(bestFret);
+    }
+    if (votes.length) {
+      votes.sort((a, b) => a - b);
+      const mid = votes.length >> 1;
+      const v = votes.length % 2 ? votes[mid] : Math.round((votes[mid - 1] + votes[mid]) / 2);
+      out.set(round3(n.start), v);
+    }
+  }
+  return out;
+}
+
+/** 手の追跡から、単音弾きの弦レーンの手がかりを作る */
+function handsLaneHints(notes: PerceptionNote[], hands: PlayData["hands"]): LaneHints {
+  const out: LaneHints = new Map();
+  if (!hands || !hands.samples.length) return out;
+  for (const n of notes) {
+    // 同時に鳴る声がある（コード・ダブルストップ）と弦を1本に決められない
+    const single = !notes.some((m) => m !== n && Math.abs(m.start - n.start) <= 0.12);
+    if (!single) continue;
+    let bestD = Infinity;
+    let best: readonly [number, number] | null = null;
+    for (const s of hands.samples) {
+      const d = Math.abs(s.t - n.start);
+      if (d > 0.35 || d >= bestD) continue;
+      for (const ob of [s.fretting, s.picking]) {
+        if (!ob || ob.string_lane == null || ob.string_lanes == null || ob.conf < 0.5) continue;
+        bestD = d;
+        best = [ob.string_lane, ob.string_lanes] as const;
+      }
+    }
+    if (best) out.set(round3(n.start), best);
+  }
+  return out;
+}
+
 /** 映像（演奏動作）に忠実にノートを選別する（旧 video.gate_notes） */
 export function gateNotes(notes: PerceptionNote[], play: PlayData | null): GateNotesResult {
   const empty: GateNotesResult = {
@@ -151,16 +226,20 @@ export function gateNotes(notes: PerceptionNote[], play: PlayData | null): GateN
     }
   }
 
+  // 手の追跡（深層学習）のヒントを優先し、無ければ従来の映像解析で補う
+  const laneHints: LaneHints = handsLaneHints(final, play.hands);
+  const fretHints: FretHints = handsFretHints(final, play.hands, play.fret_map);
+
   // 単弦ピッキングの弦位置（レーン）をタブ割当の手がかりに
-  const laneHints: LaneHints = new Map();
   for (const [evKey, group] of byEvent) {
     if (group.length !== 1) continue;
+    const key = round3(group[0].start);
+    if (laneHints.has(key)) continue; // 手の追跡を優先
     const h = ranks.get(evKey);
-    if (h) laneHints.set(round3(group[0].start), h);
+    if (h) laneHints.set(key, h);
   }
 
   // 指板の黒丸マーカーから「何フレットを弾いているか」の手がかりに
-  const fretHints: FretHints = new Map();
   const fmap = play.fret_map;
   if (fmap && play.neck_xs.length === play.times.length) {
     // neck_xs/neck_ys は動作解析フレーム（幅MOTION_W×高MOTION_H）基準
@@ -173,6 +252,8 @@ export function gateNotes(notes: PerceptionNote[], play: PlayData | null): GateN
       return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
     };
     for (const n of final) {
+      const key = round3(n.start);
+      if (fretHints.has(key)) continue; // 手の追跡を優先
       const xs: number[] = [];
       const ys: number[] = [];
       for (let i = 0; i < play.times.length; i++) {
@@ -193,7 +274,7 @@ export function gateNotes(notes: PerceptionNote[], play: PlayData | null): GateN
       }
       if (xs.length >= 2) {
         const fe = fretAt(median(xs) * kx, ky > 0 ? median(ys) * ky : null, fmap);
-        if (fe != null) fretHints.set(round3(n.start), fe);
+        if (fe != null) fretHints.set(key, fe);
       }
     }
   }

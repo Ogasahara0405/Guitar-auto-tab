@@ -549,6 +549,50 @@ def test_worker_cli():
     print("test_worker_cli OK")
 
 
+def test_multipitch():
+    """ニューラル多重F0（basic-pitch）による和音の補完"""
+    from worker import multipitch
+
+    # merge 純関数: 重複は足さない・新規は副次音 evidence で足す
+    base = [
+        {"start": 1.0, "end": 1.5, "midi": 52, "evidence": 1.0, "sec": False},
+        {"start": 1.0, "end": 1.5, "midi": 57, "evidence": 0.6, "sec": True},
+    ]
+    poly = [
+        {"start": 1.02, "end": 1.5, "midi": 52, "conf": 0.9},   # 重複 → 追加しない
+        {"start": 1.01, "end": 1.5, "midi": 61, "conf": 0.7},   # 和音の上声 → 追加
+        {"start": 3.0, "end": 3.4, "midi": 45, "conf": 0.6},    # 別ノート → 追加
+        {"start": 4.0, "end": 4.4, "midi": 76, "conf": 0.3},    # 低信頼度のゴースト → 追加しない
+    ]
+    merged = multipitch.merge_poly_notes(base, poly)
+    midis = sorted(n["midi"] for n in merged)
+    assert midis == [45, 52, 57, 61], f"merge が不正: {midis}"
+    extra = [n for n in merged if n["midi"] in (61, 45)]
+    assert all(0.45 <= n["evidence"] <= 0.9 for n in extra), f"evidence が不正: {extra}"
+    assert all(n["midi"] != 52 or n["evidence"] == 1.0 for n in merged), "既存ノートを書き換えた"
+
+    # basic-pitch 未導入でも None を返す（パイプラインは壊さない）
+    got = multipitch.extract_poly_notes("no_such_file.wav")
+    assert got is None, "失敗時に None を返さない"
+
+    # 導入済み環境ではダブルストップの両音を検出できる
+    if multipitch._find_model() is None:
+        print("  (basic-pitch 未導入のため推定テストはスキップ)")
+        print("test_multipitch OK")
+        return
+    import soundfile as sf
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as td:
+        wav = os.path.join(td, "chord.wav")
+        sf.write(wav, synth_double([59, 64], dur=1.2), SR)
+        poly = multipitch.extract_poly_notes(wav)
+    assert poly is not None, "basic-pitch 推定が失敗した"
+    got = {n["midi"] for n in poly}
+    assert 59 in got and 64 in got, f"ダブルストップを検出できていない: {sorted(got)}"
+    print("test_multipitch OK")
+
+
 if __name__ == "__main__":
     test_melody()
     test_bend_vibrato()
@@ -562,4 +606,5 @@ if __name__ == "__main__":
     test_tone_model()
     test_chords_extract()
     test_worker_cli()
+    test_multipitch()
     print("\nすべてのDSPテストに合格しました")

@@ -10,6 +10,7 @@
  * 映像の弦レーン・フレット位置の手がかりがあれば、映像に忠実な割当を優先。
  */
 import { groupByStart, round3 } from "../../shared/events";
+import { rankerPenalty } from "./ranker";
 
 // 6弦(低音E)→1弦(高音E) の開放弦MIDI。index 0 = 6弦
 export const TUNING_MIDI = [40, 45, 50, 55, 59, 64];
@@ -19,13 +20,14 @@ export const MAX_FRET = 22;
 export const MAX_FRET_SPAN = 3;
 
 // 映像の弦位置に沿う割当を許すコスト差（手がかり1つあたり）
-const LANE_SLACK = 1.5;
+const LANE_SLACK = 3;
 // レーン間隔と弦間節のずれの重み（映像仮説の選択用）
 const LANE_SPACING_W = 0.4;
 // 映像のフレット位置推定を許容する誤差（フレット数）
 const FRET_TOL = 2;
-// フレット位置に沿う割当を許すコスト差（手がかり1つあたり）
-const FRET_SLACK = 3.5;
+// フレット位置に沿う割当を許すコスト差（手がかり1つあたり）。
+// 押さえ方ランカー（学習済み）のコスト幅を吸収するため広めに取る
+const FRET_SLACK = 6;
 
 export interface RawNote {
   start: number;
@@ -139,6 +141,7 @@ function eventPlacements(
   group: RawNote[],
   restrict?: (number | null)[] | null,
   fretPref?: (number | null)[] | null,
+  fretTol: number = FRET_TOL,
 ): CostCombo[] {
   const candsList: Placement[][] = [];
   for (let i = 0; i < group.length; i++) {
@@ -146,7 +149,7 @@ function eventPlacements(
     const r = restrict ? restrict[i] : null;
     if (r != null) c = c.filter(([s]) => s === r);
     const f = fretPref ? fretPref[i] : null;
-    if (f != null) c = c.filter(([, fret]) => Math.abs(fret - f) <= FRET_TOL);
+    if (f != null) c = c.filter(([, fret]) => Math.abs(fret - f) <= fretTol);
     candsList.push(c);
   }
   if (candsList.some((c) => c.length === 0)) return [];
@@ -157,6 +160,10 @@ function eventPlacements(
     const strings = combo.map(([s]) => s);
     if (new Set(strings).size !== strings.length) continue; // 同じ弦は同時に弾けない
     let cost = combo.reduce((acc, [s, f]) => acc + noteCost(s, f), 0);
+    // 深層学習した押さえ方ランカー（人間のタブの選好）を加点する
+    cost += rankerPenalty(
+      combo.map(([s, f], i) => ({ string: s, fret: f, midi: Math.round(group[i].midi) })),
+    );
     // 押さえ方の広がり（弦の間隔とフレットの開きが大きいと不利）
     const spanS = Math.max(...strings) - Math.min(...strings);
     const spanF = frettedSpan(combo);
@@ -217,12 +224,13 @@ function solve(
   events: RawNote[][],
   restrict?: ((number | null)[] | null)[] | null,
   fretPref?: ((number | null)[] | null)[] | null,
+  fretTol: number = FRET_TOL,
 ): [number, TabNote[]] | null {
   const placements: CostCombo[][] = [];
   for (let i = 0; i < events.length; i++) {
     const r = restrict ? restrict[i] : null;
     const f = fretPref ? fretPref[i] : null;
-    const p = eventPlacements(events[i], r, f);
+    const p = eventPlacements(events[i], r, f, fretTol);
     if (!p.length) return null;
     placements.push(p);
   }
@@ -366,10 +374,18 @@ function fretPreferences(
  * fretHints: 指板の黒丸マーカーから推定したフレット位置（±FRET_TOL）を優先。
  * 音声から自然に決まる割当と大きく矛盾する場合は音声側を採る（安全側）。
  */
+export interface AssignOptions {
+  /** true なら手のヒント（弾き方の位置）を厳密に優先する割当にする */
+  hard?: boolean;
+  /** ヒントの許容幅（フレット）。hard では既定 1 */
+  fretTol?: number;
+}
+
 export function assignFrets(
   notes: RawNote[],
   laneHints?: LaneHints | null,
   fretHints?: FretHints | null,
+  opts?: AssignOptions,
 ): TabNote[] {
   const playable = notes
     .filter((n) => candidates(n.midi).length > 0)
@@ -381,6 +397,19 @@ export function assignFrets(
   if (best === null) return events.flat();
 
   const fretPref = fretHints ? fretPreferences(events, fretHints) : null;
+
+  // 弾き方モード: 手のヒントがある音は演奏ポジションを厳密に優先する
+  // （ヒントが無い音は従来どおり。解けない場合も自由な割当に落とす）
+  if (opts?.hard && fretPref) {
+    const tol = opts.fretTol ?? 1;
+    // 一つのイベントのヒント矛盾で全体が解けず全部フォールバックするのを
+    // 防ぐため、割当不能なヒントのイベントだけそのイベントのヒントを外す
+    const safe = fretPref.map((row, i) =>
+      eventPlacements(events[i], null, row, tol).length ? row : events[i].map(() => null),
+    );
+    const cand = solve(events, null, safe, tol);
+    return cand ? cand[1] : best[1];
+  }
 
   /** 映像の仮説を受け入れる（音声の自然な割当 + 許容コスト以内のみ） */
   const tryHyps = (

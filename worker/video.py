@@ -228,6 +228,19 @@ def analyze_play(src: str, fps: int = MOTION_FPS) -> dict | None:
             # 広がりを「弦何本分」で表す（1.0未満 ≒ 単弦のピッキング）
             ev["units"] = round(ev["width"] / unit, 2) if unit > 0 else 99.0
 
+    # 手の追跡（深層学習）: 押弦手のフレット/弦推定を高精度化する。
+    # mediapipe 等が無くても None で済み、従来の解析結果はそのまま使う。
+    hands = None
+    try:
+        from . import handtrack
+
+        neck_norm = None
+        if neck is not None:
+            neck_norm = (neck[0] / MOTION_W, neck[1] / MOTION_W)
+        hands = handtrack.analyze_hands(src, fmap, neck_norm)
+    except Exception:
+        hands = None
+
     return {
         "times": [float(t) for t in times],
         "energy": [float(v) for v in e],
@@ -237,6 +250,7 @@ def analyze_play(src: str, fps: int = MOTION_FPS) -> dict | None:
         "neck_xs": [float(v) for v in neck_xs],
         "neck_ys": [float(v) for v in neck_ys],
         "fret_map": fmap,
+        "hands": hands,
     }
 
 

@@ -35,6 +35,7 @@ export default defineEventHandler(async (event) => {
 
   const mode = Mode.safeParse(fields.get("mode") || "melody");
   const chordStyle = ChordStyle.safeParse(fields.get("chord_style") || "chord");
+  const placement = fields.get("placement") === "played" ? "played" : "natural";
   if (!mode.success || !chordStyle.success) {
     throw createError({ statusCode: 400, message: "mode / chord_style の値が不正です" });
   }
@@ -43,6 +44,7 @@ export default defineEventHandler(async (event) => {
     return await analyze(workerCtx(event), {
       mode: mode.data,
       chordStyle: chordStyle.data,
+      placement,
       source: filePath
         ? { kind: "file", path: filePath, filename }
         : { kind: "url", url },

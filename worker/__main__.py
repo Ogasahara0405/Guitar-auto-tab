@@ -151,7 +151,17 @@ def cmd_perceive(args) -> None:
         # 音色スコアは元波形で測る
         y_h = librosa.effects.hpss(y)[0]
         model = tone.load_model()
-        for n in melody.extract_notes(y_h, sr):
+        raw_notes = melody.extract_notes(y_h, sr)
+        # ニューラル多重F0（basic-pitch）で和音の取りこぼしを補う
+        try:
+            from . import multipitch
+
+            poly = multipitch.extract_poly_notes(wav_path)
+            if poly:
+                raw_notes = multipitch.merge_poly_notes(raw_notes, poly)
+        except Exception:
+            pass
+        for n in raw_notes:
             s = tone.guitar_likelihood(
                 y, sr, n["midi"], t0=n.get("start"), t1=n.get("end"), model=model
             )
@@ -160,6 +170,17 @@ def cmd_perceive(args) -> None:
         ch = chords.extract_chords(y, sr)
         chords_out = ch["chords"]
         chords_tempo = round(ch["tempo"], 2)
+
+    # 指板マーカーが見えない動画は、手の軌跡と音高から校正を自己推定する
+    if play and not play.get("fret_map") and play.get("hands"):
+        try:
+            from . import handtrack
+
+            alt = handtrack.fit_fret_map(play["hands"], notes)
+            if alt:
+                play["fret_map"] = alt
+        except Exception:
+            pass
 
     result = {
         "duration": round(duration, 3),

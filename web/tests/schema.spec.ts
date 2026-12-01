@@ -85,4 +85,48 @@ describe("PerceptionResult", () => {
     expect(parsed.play!.events[0].y).toBeNull();
     expect(parsed.play!.fret_map!.b).toBe(580);
   });
+
+  it("hands が無い出力は null になり、有れば保持される（後方互換）", () => {
+    const base = {
+      duration: 10,
+      tempo: 120,
+      chords_tempo: null,
+      separated: true,
+      mode: "melody",
+      audio_file: "guitar_mono.wav",
+      notes: [{ start: 0, end: 1, midi: 60, evidence: 1, tone: 0.8 }],
+      chords: [],
+      play: {
+        times: [0, 0.1],
+        energy: [0.1, 0.2],
+        events: [],
+        band: [10, 200],
+        p90: 0.15,
+        neck_xs: [null, 12.5],
+        fret_map: { a: 40, b: 580, w: 640, inliers: 6, residual: 1.2 },
+      },
+      beats: [0],
+      barlines: [0],
+    };
+    const noHands = PerceptionResult.parse(base);
+    expect(noHands.play!.hands).toBeNull();
+    const withHands = PerceptionResult.parse({
+      ...base,
+      play: {
+        ...base.play,
+        hands: {
+          fps: 8,
+          frames: 32,
+          samples: [
+            {
+              t: 0.05,
+              fretting: { x: 0.5, y: 0.4, fret: 7, string_lane: 2, string_lanes: 6, conf: 0.9 },
+              picking: null,
+            },
+          ],
+        },
+      },
+    });
+    expect(withHands.play!.hands!.samples[0].fretting!.fret).toBe(7);
+  });
 });
