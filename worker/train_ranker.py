@@ -377,14 +377,18 @@ def main() -> int:
     extra = load_events(args.extra_ref)
     added = load_events(args.added_ref)
     gs_events = load_guitarset_events(args.guitarset) if os.path.exists(args.guitarset) else []
+    # リストの複製で重みづけするため整数のみ（Python の list は float で乗算できない）
+    added_w = int(os.environ.get("RANK_ADDED_W", "2"))
     print(
         f"学習イベント: GuitarSet {len(gs_events)} / 正解タブ {len(tab_events)}"
-        f" / 追加タブ {len(extra)} / 追加データ {len(added)}"
+        f" / 追加タブ {len(extra)} / 追加データ {len(added)}（重み{added_w:g}倍）"
     )
     # GuitarSet（演奏の選好・大規模）で一般構造を学び、
     # タブのイベントを重み付けしてタブの選好に寄せる。
-    # 過学習対策としてブートストラップ・アンサンブルで学習する
-    weighted = list(gs_events) + tab_events * 30 + extra * 10 + added * 10
+    # 追加データ（多数の曲のタブ）は重みを抑えめにする。
+    # 10倍にすると正解タブの押さえ方の選好を押し流し、
+    # 学習に出ていない曲への精度が下がることを実測している。
+    weighted = list(gs_events) + tab_events * 30 + extra * 10 + added * added_w
     epochs = int(os.environ.get("RANK_EPOCHS", "25"))
     k = int(os.environ.get("RANK_MODELS", "5"))
     models, mean, std, accs = train_ensemble(weighted, k=k, epochs=epochs)

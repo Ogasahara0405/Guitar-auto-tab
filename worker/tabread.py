@@ -64,7 +64,9 @@ def digit_boxes(a: np.ndarray, y_range=None) -> list[tuple[int, int, int, int]]:
     y_lo, y_hi = (int(h * 0.42), h) if y_range is None else (int(y_range[0]), int(y_range[1]))
     sub = a[max(0, y_lo) : min(h, y_hi)]
     lum = sub.max(axis=2)
-    bg = float(np.median(lum))
+    # 背景の推定は常に画面下部全体で行う。切り詰めた範囲で推定すると
+    # 2値化の閾値が変わり、同じ数字が1桁に割れたり逆に検出されたりする。
+    bg = float(np.median(a[int(h * 0.42) :].max(axis=2)))
     if bg >= 128:
         bw = (lum < bg - 45).astype(np.uint8) * 255  # 白地に黒文字
     else:
@@ -211,13 +213,27 @@ def columns(boxes, tol: float = 7.0):
 
 
 # ---------- 5. 1字OCR ----------
-def read_number(a: np.ndarray, box, scale: int = 4, pad: int = 8):
+def read_number(a: np.ndarray, box):
     """数字1字を読む。
 
     rapidocr は文字領域検出→認識の2段なので、1字だけの小さな断片では
     検出段が何も返さない。そこで周囲に余白を敷いて「文字がある領域」
-    として見せる。pad=8 が実測で最も精度が良かった。
+    として見せる。1回で確信が取れない場合は拡大率と余白を変えて
+    読み直し、最も確信の高い結果を採る。確信が高ければその場で抜ける。
     """
+    best = None
+    for scale, pad in ((4, 8), (6, 10), (4, 14), (3, 6), (8, 8)):
+        v, conf = _read_once(a, box, scale, pad)
+        if v is None:
+            continue
+        if best is None or conf > best[1]:
+            best = (v, conf)
+        if conf >= 0.98:
+            break
+    return best if best is not None else (None, 0.0)
+
+
+def _read_once(a: np.ndarray, box, scale: int, pad: int):
     x, y, w, h = box
     crop = a[max(0, y - 2) : y + h + 2, max(0, x - 2) : x + w + 2]
     if crop.size == 0:
@@ -234,8 +250,10 @@ def read_number(a: np.ndarray, box, scale: int = 4, pad: int = 8):
         return None, float(conf)
     v = int(t)
     # 6/9 は字形の上下の偏りで決める方が OCR より頼りになる。
+    # 6 は丸い部分が下（下寄り）、9 は上。8 まで含めた3値判定は
+    # かえって誤りを増やしたので、ここは 6 と 9 の見分けだけにする。
     # 2桁と出たが字幅が1桁ぶんしかない場合も、同じ判定に落とす。
-    if v in (6, 9) or (len(t) == 2 and box[2] < 12):
+    if v in (6, 9) or (len(t) == 2 and w < 12):
         r = _ink_ratio(a, box)
         if r is not None:
             if r > 1.15:

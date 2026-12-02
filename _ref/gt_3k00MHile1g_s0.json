@@ -1,0 +1,14 @@
+[
+ {"x": 55,  "notes": [{"string": 3, "fret": 8}, {"string": 4, "fret": 8}, {"string": 5, "fret": 6}]},
+ {"x": 82,  "notes": [{"string": 3, "fret": 8}, {"string": 4, "fret": 8}, {"string": 5, "fret": 6}]},
+ {"x": 131, "notes": [{"string": 4, "fret": 10}, {"string": 5, "fret": 10}, {"string": 6, "fret": 8}]},
+ {"x": 182, "notes": [{"string": 4, "fret": 10}, {"string": 5, "fret": 10}, {"string": 6, "fret": 8}]},
+ {"x": 208, "notes": [{"string": 4, "fret": 10}, {"string": 5, "fret": 10}, {"string": 6, "fret": 8}]},
+ {"x": 234, "notes": [{"string": 4, "fret": 10}, {"string": 5, "fret": 10}, {"string": 6, "fret": 8}]},
+ {"x": 311, "notes": [{"string": 4, "fret": 6}, {"string": 5, "fret": 6}, {"string": 6, "fret": 4}]},
+ {"x": 338, "notes": [{"string": 4, "fret": 6}, {"string": 5, "fret": 6}, {"string": 6, "fret": 4}]},
+ {"x": 388, "notes": [{"string": 4, "fret": 8}, {"string": 5, "fret": 8}, {"string": 6, "fret": 6}]},
+ {"x": 438, "notes": [{"string": 4, "fret": 8}, {"string": 5, "fret": 8}, {"string": 6, "fret": 6}]},
+ {"x": 464, "notes": [{"string": 4, "fret": 8}, {"string": 5, "fret": 8}, {"string": 6, "fret": 6}]},
+ {"x": 490, "notes": [{"string": 4, "fret": 8}, {"string": 5, "fret": 8}, {"string": 6, "fret": 6}]}
+]
